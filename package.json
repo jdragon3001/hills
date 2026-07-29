@@ -1,0 +1,16 @@
+{
+  "name": "hills",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/dsp.test.js && node test/field.test.js && node test/analysis.test.js",
+    "fixture": "node test/make-fixture.mjs"
+  },
+  "devDependencies": {
+    "vite": "^8.1.5"
+  }
+}

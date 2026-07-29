@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Hills — CPU/GPU parity check</title>
+<style>
+  body { font: 13px/1.6 ui-monospace, Menlo, monospace; padding: 24px; max-width: 900px; }
+  .pass { color: #1a7f37; font-weight: 600; }
+  .fail { color: #b3261e; font-weight: 600; }
+  table { border-collapse: collapse; margin-top: 12px; }
+  td, th { padding: 3px 12px 3px 0; text-align: right; }
+  th { text-align: right; opacity: .6; font-weight: 500; }
+</style>
+</head>
+<body>
+<h1>CPU / GPU height parity</h1>
+<p>
+  The camera's altitude comes from <code>heightAt()</code> in JavaScript; the ground you
+  see comes from <code>hillsHeight()</code> in GLSL. If they disagree the camera clips
+  through hills. This renders the GLSL height into a float target, reads it back, and
+  diffs it against the JS port at the same world coordinates.
+</p>
+<div id="out">running…</div>
+
+<script type="module">
+import {
+  WebGLRenderer, Scene, OrthographicCamera, PlaneGeometry, ShaderMaterial, Mesh,
+  WebGLRenderTarget, FloatType, RGBAFormat, NearestFilter, DataTexture, Vector2,
+} from 'three';
+import { GLSL_SIMPLEX2D } from '/src/terrain/noise.glsl.js';
+import { GLSL_SHAPE, heightAt, HEIGHT_SCALE } from '/src/terrain/shape.js';
+import { ScoreStrip } from '/src/terrain/strip.js';
+import { snoise2 } from '/src/terrain/noise.js';
+
+const out = document.getElementById('out');
+const log = (html) => { out.innerHTML += html; };
+
+// A strip with genuinely varied rows, so the test exercises interpolation and
+// the head-clamp rather than a constant field.
+const strip = new ScoreStrip(512, 0.6);
+for (let i = 1; i <= 400; i++) {
+  const p = i / 400;
+  strip.advanceTo(i, {
+    w: [0.9 - 0.4 * p, 0.4 + 0.5 * p, 0.2 + 0.9 * p, 0.05 + 1.1 * p],
+    variance: 0.7 * p,
+    relief: 1.05 - 0.5 * p,
+    tint: p,
+  });
+}
+strip.flush();
+
+// Sample points spread across the strip: behind the head, at it, and past it
+// (where the shader clamps).
+const N = 256;
+const pts = [];
+for (let i = 0; i < N; i++) {
+  const t = i / (N - 1);
+  pts.push([(t - 0.5) * 1400 + Math.sin(i * 2.3) * 90, -t * 320 + 40]);
+}
+
+const renderer = new WebGLRenderer({ antialias: false });
+renderer.setSize(N, 1, false);
+
+const ptTex = new DataTexture(
+  Float32Array.from(pts.flatMap(([x, z]) => [x, z, 0, 0])),
+  N, 1, RGBAFormat, FloatType
+);
+ptTex.minFilter = ptTex.magFilter = NearestFilter;
+ptTex.needsUpdate = true;
+
+const material = new ShaderMaterial({
+  uniforms: {
+    uStripA: { value: strip.texA },
+    uStripB: { value: strip.texB },
+    uHead: { value: strip.head },
+    uStripSize: { value: strip.size },
+    uStripDz: { value: strip.dz },
+    uHeightScale: { value: HEIGHT_SCALE },
+    uPoints: { value: ptTex },
+    uN: { value: N },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }
+  `,
+  fragmentShader: `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uPoints;
+    uniform float uN;
+    ${GLSL_SIMPLEX2D}
+    ${GLSL_SHAPE}
+    void main() {
+      vec2 p = texture2D(uPoints, vec2(vUv.x, 0.5)).xy;
+      gl_FragColor = vec4(hillsHeight(p), snoise2(p * 0.01), 0.0, 1.0);
+    }
+  `,
+});
+
+const target = new WebGLRenderTarget(N, 1, {
+  type: FloatType, format: RGBAFormat,
+  minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false,
+});
+const scene = new Scene();
+scene.add(new Mesh(new PlaneGeometry(1, 1), material));
+renderer.setRenderTarget(target);
+renderer.render(scene, new OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0, 1));
+
+const buf = new Float32Array(N * 4);
+renderer.readRenderTargetPixels(target, 0, 0, N, 1, buf);
+
+let maxHeightErr = 0, maxNoiseErr = 0, worst = null;
+const rows = [];
+for (let i = 0; i < N; i++) {
+  const [x, z] = pts[i];
+  const gpuH = buf[i * 4];
+  const gpuN = buf[i * 4 + 1];
+  const cpuH = heightAt(strip, x, z);
+  const cpuN = snoise2(x * 0.01, z * 0.01);
+  const hErr = Math.abs(gpuH - cpuH);
+  const nErr = Math.abs(gpuN - cpuN);
+  if (hErr > maxHeightErr) { maxHeightErr = hErr; worst = { x, z, gpuH, cpuH }; }
+  maxNoiseErr = Math.max(maxNoiseErr, nErr);
+  if (i % 32 === 0) rows.push(`<tr><td>${x.toFixed(1)}</td><td>${z.toFixed(1)}</td><td>${gpuH.toFixed(4)}</td><td>${cpuH.toFixed(4)}</td><td>${hErr.toExponential(2)}</td></tr>`);
+}
+
+// Tolerances.
+//
+// The raw noise must agree to near machine precision — that is the real test
+// of the JS port, and it is the number to watch if this page ever fails.
+//
+// The composed height is allowed more slack, and the allowance is DERIVED
+// rather than picked, so it does not have to be nudged every time the world
+// is rescaled. The strip lives in an RGBA16F texture on the GPU and a
+// Float32Array on the CPU. Half-float carries about 11 bits of mantissa, a
+// relative precision of 2^-11 ~= 4.9e-4. Both the octave weights and the
+// relief pass through it, and the height is a sum of roughly four terms, so
+// the absolute error goes as HEIGHT_SCALE * 4.9e-4 * ~3. That is 0.09 units
+// at the current scale — a thousandth of the camera's clearance, invisible,
+// and not worth a float32 texture to remove.
+const H_TOL = HEIGHT_SCALE * 0.0015;
+const N_TOL = 1e-4;
+const pass = maxHeightErr < H_TOL && maxNoiseErr < N_TOL;
+
+out.innerHTML = '';
+log(`<p class="${pass ? 'pass' : 'fail'}">${pass ? 'PASS' : 'FAIL'} — ${N} sample points</p>`);
+log(`<p>max |height error| = <b>${maxHeightErr.toExponential(3)}</b> world units (tolerance ${H_TOL.toFixed(3)})<br>`);
+log(`max |raw snoise2 error| = <b>${maxNoiseErr.toExponential(3)}</b> (tolerance ${N_TOL})</p>`);
+if (worst) log(`<p>worst at x=${worst.x.toFixed(1)} z=${worst.z.toFixed(1)}: gpu ${worst.gpuH.toFixed(5)} vs cpu ${worst.cpuH.toFixed(5)}</p>`);
+log(`<table><tr><th>x</th><th>z</th><th>gpu h</th><th>cpu h</th><th>err</th></tr>${rows.join('')}</table>`);
+window.__parity = { pass, maxHeightErr, maxNoiseErr };
+</script>
+</body>
+</html>

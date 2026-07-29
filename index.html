@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<title>Salt — a music visualizer</title>
+<link rel="stylesheet" href="/src/ui.css" />
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="vignette"></div>
+
+<div id="ui">
+  <div id="dropzone" class="panel">
+    <p class="eyebrow">Chladni, 1787</p>
+    <h1>Salt</h1>
+    <p class="sub">Sound shakes the plate. The salt gathers where it&rsquo;s still.</p>
+
+    <div class="row">
+      <button id="btn-system" class="btn primary">Listen to my computer</button>
+    </div>
+    <div class="row small">
+      <button id="btn-file" class="btn">Play a file</button>
+      <button id="btn-device" class="btn">Input device</button>
+      <button id="btn-mic" class="btn">Microphone</button>
+    </div>
+
+    <div id="devices" hidden></div>
+
+    <p class="hint" id="hint">
+      &ldquo;Listen to my computer&rdquo; opens Chrome&rsquo;s share picker. Choose the
+      <b>tab</b> playing music and tick <b>Also share tab audio</b>.
+    </p>
+    <p class="err" id="err" hidden></p>
+    <input id="file" type="file" accept="audio/*" hidden />
+  </div>
+
+  <div id="hud" hidden>
+    <div id="transport">
+      <button id="playpause" class="icon" aria-label="Play or pause">
+        <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+        <svg viewBox="0 0 24 24" class="i-pause"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+      </button>
+      <div id="scrub" role="slider" aria-label="Seek" tabindex="0"><div id="scrub-fill"></div></div>
+      <span id="time">0:00</span>
+      <span id="title"></span>
+      <button id="full" class="icon" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="tip"><kbd>H</kbd> hide UI &middot; <kbd>space</kbd> play &middot; <kbd>F</kbd> fullscreen &middot; <kbd>D</kbd> meters</div>
+</div>
+
+<div id="meters" hidden></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
